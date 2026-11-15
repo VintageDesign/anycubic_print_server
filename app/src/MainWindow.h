@@ -52,7 +52,7 @@ private:
 
     void deleteSelected();
 
-    void setConnection(bool online, const QString &detail);
+    void updateStatusbar(bool online, const QString &detail);
     void showJsonTree(const QJsonObject &status);
     static void addJsonValue(QTreeWidgetItem *parent, const QString &key, const QJsonValue &value);
     static QString remoteNameFor(const QString &localPath, QString *error);
@@ -84,6 +84,7 @@ private:
     QPushButton *m_uploadBtn = nullptr;
     QPushButton *m_deleteBtn = nullptr;
     QPushButton *m_refreshBtn = nullptr;
+    QPushButton *m_connectBtn = nullptr;
 
     // Upload progress
     QLabel *m_uploadLabel = nullptr;

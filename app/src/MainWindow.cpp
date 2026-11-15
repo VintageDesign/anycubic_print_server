@@ -152,8 +152,8 @@ void MainWindow::buildUi()
     m_hostEdit->setPlaceholderText(tr("IP or hostname"));
     m_hostEdit->setMaximumWidth(220);
     connRow->addWidget(m_hostEdit);
-    auto *connectBtn = new QPushButton(tr("Connect"));
-    connRow->addWidget(connectBtn);
+    m_connectBtn = new QPushButton(tr("Connect"));
+    connRow->addWidget(m_connectBtn);
     connRow->addSpacing(16);
     connRow->addWidget(new QLabel(tr("Poll every")));
     m_intervalSpin = new QSpinBox;
@@ -165,7 +165,7 @@ void MainWindow::buildUi()
     connRow->addWidget(m_connLabel);
     root->addLayout(connRow);
 
-    connect(connectBtn, &QPushButton::clicked, this, &MainWindow::applyHost);
+    connect(m_connectBtn, &QPushButton::clicked, this, &MainWindow::applyHost);
     connect(m_hostEdit, &QLineEdit::returnPressed, this, &MainWindow::applyHost);
 
     auto *splitter = new QSplitter(Qt::Horizontal);
@@ -183,7 +183,7 @@ void MainWindow::buildUi()
     form->addRow(tr("Uptime:"), m_uptimeLabel);
     form->addRow(tr("Last update:"), m_updatedLabel);
     statusLayout->addLayout(form);
-    statusLayout->addWidget(new QLabel(tr("Job data (raw from printer):")));
+    statusLayout->addWidget(new QLabel(tr("Print Status:")));
     m_jobTree = new QTreeWidget;
     m_jobTree->setColumnCount(2);
     m_jobTree->setHeaderLabels({tr("Key"), tr("Value")});
@@ -192,7 +192,7 @@ void MainWindow::buildUi()
     splitter->addWidget(statusBox);
 
     // --- files panel ----------------------------------------------------
-    auto *filesBox = new QGroupBox(tr("Files on printer"));
+    auto *filesBox = new QGroupBox(tr("Uploaded Files:"));
     auto *filesLayout = new QVBoxLayout(filesBox);
     m_fileTable = new QTableWidget(0, 3);
     m_fileTable->setHorizontalHeaderLabels({tr("Name"), tr("Size"), tr("Modified")});
@@ -212,22 +212,21 @@ void MainWindow::buildUi()
     m_spaceBar->setValue(0);
     filesLayout->addWidget(m_spaceBar);
 
-    m_listingLabel = new QLabel(tr("No listing yet — press Refresh to read the printer's storage."));
+    m_listingLabel = new QLabel(tr("Storage Data is stale, press refresh to load."));
     m_listingLabel->setWordWrap(true);
     filesLayout->addWidget(m_listingLabel);
 
     auto *btnRow = new QHBoxLayout;
-    m_uploadBtn = new QPushButton(tr("Upload…"));
+    m_uploadBtn = new QPushButton(tr("Upload"));
     m_deleteBtn = new QPushButton(tr("Delete"));
     m_refreshBtn = new QPushButton(tr("Refresh"));
     m_deleteBtn->setEnabled(false);
     m_uploadBtn->setEnabled(false); // enabled once the printer is reachable and idle
-    m_refreshBtn->setToolTip(tr("Re-read the printer's Local storage. The printer's Local tab is "
-                                "unavailable for ~10 s while the storage is borrowed."));
+    m_refreshBtn->setToolTip(tr("Fetches storage data."));
     btnRow->addWidget(m_uploadBtn);
     btnRow->addWidget(m_deleteBtn);
-    btnRow->addStretch();
     btnRow->addWidget(m_refreshBtn);
+    btnRow->addStretch();
     filesLayout->addLayout(btnRow);
 
     auto *hint = new QLabel(tr("Tip: drop .pm5s files anywhere on this window to upload."));
@@ -263,7 +262,7 @@ void MainWindow::buildUi()
 
     setCentralWidget(central);
     resize(1000, 600);
-    setConnection(false, tr("not connected"));
+    updateStatusbar(false, tr("not connected"));
 }
 
 // --------------------------------------------------------------------------
@@ -276,7 +275,7 @@ void MainWindow::applyHost()
     m_haveStatus = false;
     m_filesUpdated = -1;
     m_cloudJob = false;
-    setConnection(false, tr("connecting…"));
+    updateStatusbar(false, tr("connecting…"));
     pollStatus();
     m_api.fetchFiles();
 }
@@ -287,22 +286,32 @@ void MainWindow::pollStatus()
         m_api.fetchStatus();
 }
 
-void MainWindow::setConnection(bool online, const QString &detail)
+void MainWindow::updateStatusbar(bool online, const QString &detail)
 {
     if (online)
+    {
+        m_connectBtn->setDisabled(true);
+        m_connectBtn->setText(tr("Connected"));
         setPill(m_connLabel, tr("Online"), "#2e7d32");
+    }
     else
+    {
+        m_connectBtn->setDisabled(false);
+        m_connectBtn->setText(tr("Connect"));
         setPill(m_connLabel, tr("Offline"), "#c62828");
+    }
     m_connLabel->setToolTip(detail);
     if (!online)
+    {
         statusBar()->showMessage(detail);
+    }
 }
 
 void MainWindow::onStatus(const QJsonObject &status)
 {
     const bool wasOnline = m_haveStatus;
     m_haveStatus = true;
-    setConnection(true, m_api.host());
+    updateStatusbar(true, m_api.host());
     if (!wasOnline)
         statusBar()->clearMessage();
 
@@ -338,7 +347,7 @@ void MainWindow::onStatus(const QJsonObject &status)
 void MainWindow::onStatusFailed(const QString &error)
 {
     m_haveStatus = false;
-    setConnection(false, tr("Cannot reach %1: %2").arg(m_api.host(), error));
+    updateStatusbar(false, tr("Cannot reach %1: %2").arg(m_api.host(), error));
     m_stateLabel->setText(tr("—"));
     m_stateLabel->setStyleSheet({});
     m_uploadBtn->setEnabled(false);
@@ -400,9 +409,8 @@ void MainWindow::refreshFiles()
     if (m_api.refreshInProgress())
         return;
     m_refreshBtn->setEnabled(false);
-    m_refreshBtn->setText(tr("Reading…"));
-    statusBar()->showMessage(tr("Borrowing the printer's storage to read the file list "
-                                "(its Local tab is unavailable for ~10 s)…"));
+    m_refreshBtn->setText(tr("Reading..."));
+    statusBar()->showMessage(tr("Fetching storage status..."));
     m_api.fetchFiles(true);
 }
 
@@ -417,14 +425,13 @@ void MainWindow::onFiles(const QList<ApiClient::FileEntry> &files, qint64 freeBy
 {
     if (refreshed) {
         setRefreshIdle();
-        statusBar()->showMessage(tr("File list re-read from the printer"), 5000);
+        statusBar()->showMessage(tr("File list fetched from printer"), 5000);
     }
     m_filesUpdated = updated.isValid() ? updated.toSecsSinceEpoch() : 0;
     m_listingLabel->setText(updated.isValid()
-                                ? tr("Listing as of %1 — updated after each upload/delete; "
-                                     "press Refresh to re-read.")
+                                ? tr("Last Refresh: %1")
                                       .arg(QLocale().toString(updated, QLocale::ShortFormat))
-                                : tr("No listing yet — press Refresh to read the printer's storage."));
+                                : tr("Printer Storage not fetched."));
 
     QSet<QString> selected;
     for (const QModelIndex &idx : m_fileTable->selectionModel()->selectedRows())
